@@ -3,14 +3,9 @@
  */
 
 import { redirect } from 'next/navigation';
-import { getSession } from '@/lib/auth';
 
 export default async function HomePage() {
-  const session = await getSession();
-
-  if (session) {
-    redirect('/dashboard');
-  } else {
-    redirect('/login');
-  }
+  // Skip session check for now - redirect to login
+  // TODO: once auth is wired up, check getSession() and redirect accordingly
+  redirect('/login');
 }
