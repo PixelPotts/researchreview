@@ -1,0 +1,321 @@
+// Research Compliance System - Database Schema
+// All models support soft-delete via optional deletedAt field where appropriate.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ─────────────────────────────────────────────────────────────
+// AUTH & USERS
+// ─────────────────────────────────────────────────────────────
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  name          String
+  passwordHash  String?   // null if using OAuth only
+  department    String?
+  title         String?
+  phone         String?
+  avatarUrl     String?
+  emailVerified DateTime?
+  isActive      Boolean   @default(true)
+  lockedUntil   DateTime?
+  failedAttempts Int      @default(0)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  // Relations
+  roles           UserRole[]
+  submissions     Submission[]      @relation("SubmissionAuthor")
+  piSubmissions   Submission[]      @relation("SubmissionPI")
+  reviewAssignments ReviewAssignment[]
+  reviews         Review[]
+  comments        Comment[]
+  notifications   Notification[]
+  auditLogs       AuditLog[]        @relation("AuditActor")
+  documents       Document[]        @relation("DocumentUploader")
+
+  // NextAuth relations
+  accounts Account[]
+  sessions Session[]
+
+  @@index([email])
+  @@index([department])
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// ─────────────────────────────────────────────────────────────
+// ROLES & PERMISSIONS
+// ─────────────────────────────────────────────────────────────
+
+model UserRole {
+  id     String @id @default(cuid())
+  userId String
+  role   String // maps to Role enum in conf/roles.ts
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, role])
+  @@index([role])
+}
+
+// ─────────────────────────────────────────────────────────────
+// SUBMISSIONS (the core entity)
+// ─────────────────────────────────────────────────────────────
+
+model Submission {
+  id              String   @id @default(cuid())
+  title           String
+  protocolType    String   // maps to ProtocolType in conf/app.ts
+  category        String   // maps to SubmissionCategory in conf/app.ts
+  status          String   @default("draft") // maps to SubmissionStatus in conf/workflow.ts
+  abstract        String?  @db.Text
+  methodology     String?  @db.Text
+  riskAssessment  String?  @db.Text
+  fundingSource   String?
+  startDate       DateTime?
+  endDate         DateTime?
+  version         Int      @default(1)
+  previousVersion String?  // ID of the prior version if this is a revision
+
+  // Submission metadata
+  submittedAt     DateTime?
+  approvedAt      DateTime?
+  expiresAt       DateTime?
+  deadlineAt      DateTime? // next action deadline
+
+  // People
+  authorId        String
+  piId            String?   // Principal Investigator (may differ from author)
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relations
+  author          User              @relation("SubmissionAuthor", fields: [authorId], references: [id])
+  pi              User?             @relation("SubmissionPI", fields: [piId], references: [id])
+  documents       Document[]
+  reviewAssignments ReviewAssignment[]
+  reviews         Review[]
+  comments        Comment[]
+  statusHistory   StatusTransition[]
+  templateId      String?
+  template        SubmissionTemplate? @relation(fields: [templateId], references: [id])
+
+  @@index([status])
+  @@index([authorId])
+  @@index([piId])
+  @@index([protocolType])
+  @@index([createdAt])
+}
+
+// ─────────────────────────────────────────────────────────────
+// REVIEWS & DECISIONS
+// ─────────────────────────────────────────────────────────────
+
+model ReviewAssignment {
+  id           String    @id @default(cuid())
+  submissionId String
+  reviewerId   String
+  assignedAt   DateTime  @default(now())
+  dueDate      DateTime?
+  completedAt  DateTime?
+  declinedAt   DateTime?
+
+  submission Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  reviewer   User       @relation(fields: [reviewerId], references: [id])
+  review     Review?
+
+  @@unique([submissionId, reviewerId])
+  @@index([reviewerId])
+}
+
+model Review {
+  id             String   @id @default(cuid())
+  submissionId   String
+  reviewerId     String
+  assignmentId   String   @unique
+  decision       String   // maps to ReviewDecision in conf/workflow.ts
+  summary        String   @db.Text
+  riskLevel      String?  // low, medium, high
+  conditions     String?  @db.Text // conditions attached to approval
+  privateNotes   String?  @db.Text // visible only to reviewers/admin
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  submission Submission       @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  reviewer   User             @relation(fields: [reviewerId], references: [id])
+  assignment ReviewAssignment @relation(fields: [assignmentId], references: [id])
+
+  @@index([submissionId])
+  @@index([reviewerId])
+}
+
+// ─────────────────────────────────────────────────────────────
+// COMMENTS (threaded discussion on submissions)
+// ─────────────────────────────────────────────────────────────
+
+model Comment {
+  id           String   @id @default(cuid())
+  submissionId String
+  authorId     String
+  parentId     String?  // for threaded replies
+  body         String   @db.Text
+  isInternal   Boolean  @default(false) // internal = reviewer/admin only
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  submission Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  author     User       @relation(fields: [authorId], references: [id])
+  parent     Comment?   @relation("CommentThread", fields: [parentId], references: [id])
+  replies    Comment[]  @relation("CommentThread")
+
+  @@index([submissionId])
+  @@index([parentId])
+}
+
+// ─────────────────────────────────────────────────────────────
+// DOCUMENTS & FILES
+// ─────────────────────────────────────────────────────────────
+
+model Document {
+  id           String   @id @default(cuid())
+  submissionId String
+  uploaderId   String
+  filename     String
+  mimeType     String
+  sizeBytes    Int
+  storageKey   String   // path/key in storage backend
+  version      Int      @default(1)
+  label        String?  // e.g. "consent_form", "protocol", "budget"
+  createdAt    DateTime @default(now())
+
+  submission Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  uploader   User       @relation("DocumentUploader", fields: [uploaderId], references: [id])
+
+  @@index([submissionId])
+}
+
+// ─────────────────────────────────────────────────────────────
+// STATUS HISTORY (audit trail for workflow transitions)
+// ─────────────────────────────────────────────────────────────
+
+model StatusTransition {
+  id           String   @id @default(cuid())
+  submissionId String
+  fromStatus   String
+  toStatus     String
+  action       String   // the action that triggered this transition
+  actorId      String?  // null for system-triggered transitions
+  note         String?  @db.Text
+  createdAt    DateTime @default(now())
+
+  submission Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+
+  @@index([submissionId])
+  @@index([createdAt])
+}
+
+// ─────────────────────────────────────────────────────────────
+// NOTIFICATIONS
+// ─────────────────────────────────────────────────────────────
+
+model Notification {
+  id        String    @id @default(cuid())
+  userId    String
+  event     String    // maps to NotificationEvent
+  title     String
+  body      String    @db.Text
+  link      String?   // URL to navigate to
+  read      Boolean   @default(false)
+  readAt    DateTime?
+  channel   String    @default("in_app")
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, read])
+  @@index([createdAt])
+}
+
+// ─────────────────────────────────────────────────────────────
+// TEMPLATES (pre-built submission templates)
+// ─────────────────────────────────────────────────────────────
+
+model SubmissionTemplate {
+  id           String   @id @default(cuid())
+  name         String
+  description  String?
+  protocolType String
+  category     String
+  formSchema   Json     // JSON schema defining the form fields
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  submissions Submission[]
+
+  @@index([protocolType])
+  @@index([isActive])
+}
+
+// ─────────────────────────────────────────────────────────────
+// AUDIT LOG (immutable system-wide event log)
+// ─────────────────────────────────────────────────────────────
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  action     String   // e.g. "submission.create", "review.submit", "user.login"
+  resource   String   // e.g. "submission", "review", "user"
+  resourceId String?
+  metadata   Json?    // additional context (IP, user agent, changed fields)
+  createdAt  DateTime @default(now())
+
+  actor User? @relation("AuditActor", fields: [actorId], references: [id])
+
+  @@index([actorId])
+  @@index([resource, resourceId])
+  @@index([createdAt])
+  @@index([action])
+}
