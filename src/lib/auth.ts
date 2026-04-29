@@ -8,9 +8,27 @@ import Credentials from 'next-auth/providers/credentials';
 import { PrismaAdapter } from '@auth/prisma-adapter';
 import { db } from '@/lib/db';
 import { authConfig } from '@/conf/auth';
-import { rolesConfig } from '@/conf/roles';
+import { Role, rolesConfig } from '@/conf/roles';
 import type { RoleType, PermissionType } from '@/conf/roles';
 import type { SessionUser, AppSession } from '@/types';
+
+/**
+ * Returns a mock admin session for dev bypass mode.
+ * Has all 4 roles and every permission in the system.
+ */
+function getDevSession(): AppSession {
+  const allRoles: RoleType[] = [Role.RESEARCHER, Role.REVIEWER, Role.CHAIR, Role.ADMIN];
+  return {
+    user: {
+      id: 'dev-user-001',
+      email: 'dev@localhost',
+      name: 'Dev Admin',
+      roles: allRoles,
+      permissions: resolvePermissions(allRoles),
+    },
+    expires: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
+  };
+}
 
 /**
  * Resolve all permissions for a set of roles.
@@ -112,6 +130,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
  * Use in server components and server actions.
  */
 export async function getSession(): Promise<AppSession | null> {
+  if (authConfig.devBypass) return getDevSession();
   const session = await auth();
   return session as AppSession | null;
 }
@@ -121,6 +140,7 @@ export async function getSession(): Promise<AppSession | null> {
  * Use at the top of protected server components.
  */
 export async function requireSession(): Promise<AppSession> {
+  if (authConfig.devBypass) return getDevSession();
   const session = await getSession();
   if (!session) {
     // TODO: redirect to login

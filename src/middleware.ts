@@ -9,6 +9,11 @@ import type { NextRequest } from 'next/server';
 import { authConfig } from '@/conf/auth';
 
 export function middleware(request: NextRequest) {
+  // Dev bypass: skip all auth checks
+  if (authConfig.devBypass) {
+    return NextResponse.next();
+  }
+
   const { pathname } = request.nextUrl;
 
   // Allow public routes through without auth check

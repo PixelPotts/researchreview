@@ -40,4 +40,7 @@ export const authConfig = {
 
   /** Route users land on after login (role-dependent override in roles config) */
   defaultRedirect: '/dashboard',
+
+  /** Dev bypass: skip real auth and inject a mock admin session */
+  devBypass: !!process.env.DEV_BYPASS_AUTH,
 } as const;
