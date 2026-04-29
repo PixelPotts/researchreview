@@ -24,6 +24,7 @@ const navItems: NavItem[] = [
   { label: 'Users', href: '/admin/users', roles: ['admin'] },
   { label: 'Templates', href: '/admin/templates', roles: ['admin'] },
   { label: 'Reports', href: '/admin/reports', roles: ['admin', 'chair'] },
+  { label: 'Audit Log', href: '/admin/audit', roles: ['admin'] },
 ];
 
 interface NavLinksProps {
