@@ -4,6 +4,9 @@
  */
 
 import { requireSession } from '@/lib/auth';
+import { NavLinks } from '@/components/layout/nav-links';
+import { Breadcrumbs } from '@/components/layout/breadcrumbs';
+import { NotificationBell } from '@/components/layout/notification-bell';
 
 export default async function ProtectedLayout({ children }: { children: React.ReactNode }) {
   const session = await requireSession();
@@ -16,14 +19,9 @@ export default async function ProtectedLayout({ children }: { children: React.Re
           <h1 className="text-lg font-bold">ResearchReview</h1>
         </div>
 
-        {/* TODO: NavLinks component - role-aware navigation */}
-        {/* Researcher: Dashboard, My Submissions, New Submission */}
-        {/* Reviewer: Dashboard, My Reviews, Assigned Reviews */}
-        {/* Chair: Dashboard, All Submissions, Committee Queue */}
-        {/* Admin: Dashboard, Users, Templates, Reports, Audit Log */}
-        <nav className="flex-1 space-y-1">
-          <p className="text-xs text-gray-400">Navigation stub - implement role-based nav</p>
-        </nav>
+        <div className="flex-1">
+          <NavLinks userRoles={session.user.roles} />
+        </div>
 
         {/* User info at bottom */}
         <div className="border-t pt-4 mt-4">
@@ -34,13 +32,11 @@ export default async function ProtectedLayout({ children }: { children: React.Re
 
       {/* Main content area */}
       <main className="flex-1 overflow-auto">
-        {/* Header with notifications */}
+        {/* Header with breadcrumbs and notifications */}
         <header className="border-b px-6 py-4 flex items-center justify-between">
-          {/* TODO: Breadcrumbs component */}
-          <div />
-          {/* TODO: NotificationBell component */}
+          <Breadcrumbs />
           <div className="flex items-center gap-4">
-            <span className="text-sm text-gray-500">Notifications stub</span>
+            <NotificationBell />
           </div>
         </header>
 
