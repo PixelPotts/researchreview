@@ -1,17 +1,16 @@
 /**
  * NextAuth configuration and session helpers.
- * Centralizes authentication setup so pages/actions just call getSession().
+ * In dev mode (DEV_BYPASS_AUTH), uses hardcoded dummy users with real JWT tokens.
+ * In production, uses PrismaAdapter with database-backed users.
  */
 
 import { authConfig } from '@/conf/auth';
-import { Role, rolesConfig } from '@/conf/roles';
+import { rolesConfig } from '@/conf/roles';
 import type { RoleType, PermissionType } from '@/conf/roles';
 import type { AppSession } from '@/types';
+import { redirect } from 'next/navigation';
+import { DUMMY_USERS } from '@/lib/dummy-data';
 
-/**
- * Resolve all permissions for a set of roles.
- * Flattens role permissions into a deduplicated array.
- */
 function resolvePermissions(roles: RoleType[]): PermissionType[] {
   const perms = new Set<PermissionType>();
   for (const role of roles) {
@@ -24,44 +23,21 @@ function resolvePermissions(roles: RoleType[]): PermissionType[] {
 }
 
 /**
- * Returns a mock admin session for dev bypass mode.
- * Has all 4 roles and every permission in the system.
- */
-function getDevSession(): AppSession {
-  const allRoles: RoleType[] = [Role.RESEARCHER, Role.REVIEWER, Role.CHAIR, Role.ADMIN];
-  return {
-    user: {
-      id: 'dev-user-001',
-      email: 'dev@localhost',
-      name: 'Dev Admin',
-      roles: allRoles,
-      permissions: resolvePermissions(allRoles),
-    },
-    expires: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
-  };
-}
-
-/**
- * Lazy-initialize NextAuth to avoid Prisma blowing up at import time
- * when DEV_BYPASS_AUTH is set and no database is available.
+ * Lazy-initialize NextAuth.
+ * Dev mode: no adapter, dummy credentials provider.
+ * Production: PrismaAdapter + real credential verification.
  */
 function getNextAuth() {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const NextAuth = require('next-auth').default;
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const Credentials = require('next-auth/providers/credentials').default;
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { PrismaAdapter } = require('@auth/prisma-adapter');
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { db } = require('@/lib/db');
 
-  return NextAuth({
-    adapter: PrismaAdapter(db),
-    session: { strategy: authConfig.sessionStrategy },
-    pages: {
-      signIn: '/login',
-      error: '/login',
-    },
+  const config: Record<string, unknown> = {
+    secret: authConfig.secret,
+    session: { strategy: 'jwt', maxAge: authConfig.tokenExpirationSeconds },
+    pages: { signIn: '/login' },
+    trustHost: true,
     providers: [
       Credentials({
         name: 'credentials',
@@ -69,8 +45,19 @@ function getNextAuth() {
           email: { label: 'Email', type: 'email' },
           password: { label: 'Password', type: 'password' },
         },
-        async authorize() {
-          // TODO: implement full credential verification with lockout logic
+        async authorize(credentials: Record<string, unknown> | undefined) {
+          if (!credentials?.email || !credentials?.password) return null;
+
+          if (authConfig.devBypass) {
+            // Dev mode: check against dummy users, any password works
+            const user = DUMMY_USERS.find(
+              (u) => u.email === credentials.email
+            );
+            if (!user) return null;
+            return { id: user.id, email: user.email, name: user.name };
+          }
+
+          // Production: TODO - DB lookup + bcrypt comparison
           return null;
         },
       }),
@@ -78,10 +65,20 @@ function getNextAuth() {
     callbacks: {
       async jwt({ token, user }: { token: Record<string, unknown>; user?: { id?: string } }) {
         if (user?.id) {
-          const userRoles = await db.userRole.findMany({ where: { userId: user.id } });
-          const roles = userRoles.map((ur: { role: string }) => ur.role as RoleType);
-          token.roles = roles;
-          token.permissions = resolvePermissions(roles);
+          if (authConfig.devBypass) {
+            const dummyUser = DUMMY_USERS.find((u) => u.id === user.id);
+            const roles = (dummyUser?.roles ?? []) as RoleType[];
+            token.roles = roles;
+            token.permissions = resolvePermissions(roles);
+          } else {
+            // Production: DB lookup for roles
+            // eslint-disable-next-line @typescript-eslint/no-require-imports
+            const { db } = require('@/lib/db');
+            const userRoles = await db.userRole.findMany({ where: { userId: user.id } });
+            const roles = userRoles.map((ur: { role: string }) => ur.role as RoleType);
+            token.roles = roles;
+            token.permissions = resolvePermissions(roles);
+          }
         }
         return token;
       },
@@ -91,14 +88,25 @@ function getNextAuth() {
             id: token.sub as string,
             email: token.email as string,
             name: token.name as string,
-            roles: (token.roles as RoleType[]) || [],
-            permissions: (token.permissions as PermissionType[]) || [],
+            roles: (token.roles as RoleType[]) ?? [],
+            permissions: (token.permissions as PermissionType[]) ?? [],
           };
         }
         return session;
       },
     },
-  });
+  };
+
+  // Only use PrismaAdapter in production (needs DB)
+  if (!authConfig.devBypass) {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { PrismaAdapter } = require('@auth/prisma-adapter');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { db } = require('@/lib/db');
+    config.adapter = PrismaAdapter(db);
+  }
+
+  return NextAuth(config);
 }
 
 let _nextAuth: ReturnType<typeof getNextAuth> | null = null;
@@ -114,39 +122,21 @@ export function getSignIn() { return lazyAuth().signIn; }
 export function getSignOut() { return lazyAuth().signOut; }
 
 /**
- * Verify a password against its hash.
- * TODO: Implement bcrypt/argon2 comparison.
- */
-export async function verifyPassword(_plain: string, _hash: string): Promise<boolean> {
-  throw new Error('verifyPassword not implemented');
-}
-
-/**
- * Hash a plaintext password for storage.
- * TODO: Implement bcrypt/argon2 hashing.
- */
-export async function hashPassword(_plain: string): Promise<string> {
-  throw new Error('hashPassword not implemented');
-}
-
-/**
  * Get the current authenticated session.
  * Returns null if not authenticated.
  */
 export async function getSession(): Promise<AppSession | null> {
-  if (authConfig.devBypass) return getDevSession();
   const session = await lazyAuth().auth();
   return session as AppSession | null;
 }
 
 /**
- * Require authentication - throws redirect if not logged in.
+ * Require authentication — redirects to login if not authenticated.
  */
 export async function requireSession(): Promise<AppSession> {
-  if (authConfig.devBypass) return getDevSession();
   const session = await getSession();
   if (!session) {
-    throw new Error('Authentication required');
+    redirect('/login');
   }
   return session;
 }

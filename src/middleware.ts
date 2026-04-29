@@ -1,7 +1,7 @@
 /**
  * Next.js middleware for route protection.
- * Runs on every request to check authentication status.
- * Redirects unauthenticated users away from protected routes.
+ * Redirects unauthenticated users to login.
+ * Auth is enforced even in dev mode (dummy users provide real JWT tokens).
  */
 
 import { NextResponse } from 'next/server';
@@ -9,28 +9,27 @@ import type { NextRequest } from 'next/server';
 import { authConfig } from '@/conf/auth';
 
 export function middleware(request: NextRequest) {
-  // Dev bypass: skip all auth checks
-  // Check env directly as well, since authConfig may be evaluated at build time
-  if (authConfig.devBypass || process.env.DEV_BYPASS_AUTH) {
-    return NextResponse.next();
-  }
-
   const { pathname } = request.nextUrl;
 
-  // Allow public routes through without auth check
+  // Allow public routes through
   const isPublicRoute = authConfig.publicRoutes.some(
     (route) => pathname.startsWith(route)
   );
-
   if (isPublicRoute) {
     return NextResponse.next();
   }
 
-  // Check for session token (the actual session validation happens in auth())
-  // This is a lightweight check - full validation happens server-side
+  // Allow static assets and root page
+  if (pathname === '/') {
+    return NextResponse.next();
+  }
+
+  // Check for session token (JWT cookie set by NextAuth)
   const sessionToken =
+    request.cookies.get('authjs.session-token')?.value ||
     request.cookies.get('next-auth.session-token')?.value ||
-    request.cookies.get('__Secure-next-auth.session-token')?.value;
+    request.cookies.get('__Secure-next-auth.session-token')?.value ||
+    request.cookies.get('__Secure-authjs.session-token')?.value;
 
   if (!sessionToken) {
     const loginUrl = new URL('/login', request.url);
@@ -42,6 +41,5 @@ export function middleware(request: NextRequest) {
 }
 
 export const config = {
-  // Run middleware on all routes except static assets and API health
   matcher: ['/((?!_next/static|_next/image|favicon.ico|api/health).*)'],
 };
