@@ -10,7 +10,8 @@ import { authConfig } from '@/conf/auth';
 
 export function middleware(request: NextRequest) {
   // Dev bypass: skip all auth checks
-  if (authConfig.devBypass) {
+  // Check env directly as well, since authConfig may be evaluated at build time
+  if (authConfig.devBypass || process.env.DEV_BYPASS_AUTH) {
     return NextResponse.next();
   }
 
